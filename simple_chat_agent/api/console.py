@@ -13,9 +13,15 @@ Route map (console path -> handler):
   ``workflow-status/{id}``, ``sessions/{id}/close``, ``agent-interface/{id}``: the same
   handlers as ``/api/agent/...`` (a second instance of :func:`create_agent_router`, same
   store, directory and auth), so ownership, Redis-backed reads and error bodies are identical.
-* ``GET sessions``: the caller's own list from the session directory, never a Visibility list.
+* ``GET sessions``: the caller's own list from the session directory, newest first, in the
+  paginated ``{"sessions": [...], "next_page_token": null}`` shape Agent Kit 0.17 expects,
+  never a Visibility list.
+* ``GET sessions/{session_id}``: owner-scoped lookup for a single session (or owned subagent
+  workflow), used when opening a ``?s=`` deep link.
 * ``GET agents``: CodingAgent only, marked as needing init data so the console never starts
   a session by itself on boot.
+* ``GET eval-suites``, ``GET evals``, ``GET experiments``: empty lists (auth-gated) so the
+  console's Home and Evals views don't error when no eval suites are registered.
 * ``POST sessions``: refused (403). Sessions start from the app, which picks the model,
   posture and demo seed the console can't express.
 * ``POST files/view``, ``POST files/okf-graph``: 404. There is no Code Mode VFS until P4, and
@@ -33,11 +39,14 @@ import os
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.routing import APIRoute
 from fastapi.staticfiles import StaticFiles
+from temporalio.client import WorkflowExecutionStatus
+from temporalio.service import RPCError, RPCStatusCode
 
 from simple_chat_agent.agent.contracts import AGENT_WORKFLOW_TYPE
 from simple_chat_agent.api.agent_routes import (
@@ -45,10 +54,12 @@ from simple_chat_agent.api.agent_routes import (
     AgentApi,
     HarnessError,
     HarnessErrorRoute,
+    Ownership,
     SessionDirectory,
     _summary,
     closed_flags,
     not_found,
+    temporal_ui_base,
 )
 from simple_chat_agent.api.agent_store import AgentStore
 
@@ -106,6 +117,27 @@ def console_dist() -> Path | None:
     return packaged_ui_dist()
 
 
+def _temporal_workflows_url() -> str | None:
+    """Base workflows URL for the console's own Temporal UI link, or ``None`` when off."""
+    base = temporal_ui_base()
+    if base is None:
+        return None
+    namespace = quote(os.environ.get("TEMPORAL_NAMESPACE", "default"), safe="")
+    return f"{base}/namespaces/{namespace}/workflows"
+
+
+def _console_session(
+    record: dict[str, Any], *, closed: bool, workflows_url: str | None
+) -> dict[str, Any]:
+    """One session in the Agent Kit 0.17 console shape: ``label`` is the agent label,
+    ``title`` is the session's title, and ``temporal_workflows_url`` links to Temporal UI."""
+    summary = _summary(record, closed=closed)
+    summary["label"] = CODING_AGENT_LABEL
+    if workflows_url is not None:
+        summary["temporal_workflows_url"] = workflows_url
+    return summary
+
+
 def create_console_router(
     *,
     agent_router: APIRouter,
@@ -120,6 +152,7 @@ def create_console_router(
     ``agent_router`` is a router from :func:`create_agent_router` built on the same
     ``store`` and ``directory``; only :data:`DELEGATED_ROUTES` are taken from it."""
     router = APIRouter(route_class=HarnessErrorRoute)
+    owners = Ownership(store, temporal)
 
     def user_id(request: Request) -> str:
         return current_user(request).user_id
@@ -135,7 +168,9 @@ def create_console_router(
                         "task_queue": task_queue,
                         "label": CODING_AGENT_LABEL,
                         "description": CODING_AGENT_DESCRIPTION,
-                        "agent": None,
+                        "start": {"init_data": _INIT_DATA},
+                        "retired": False,
+                        "handlers": None,
                         "init_data": _INIT_DATA,
                         "worker": await _worker_readiness(temporal, task_queue),
                     }
@@ -146,26 +181,70 @@ def create_console_router(
 
     @router.get("/sessions")
     async def list_sessions(uid: str = Depends(user_id)):
-        # Oldest first, as the harness session manager lists them: the console's fallback
-        # pick on boot is the *last* live session in the list.
-        records = sorted(await directory.list(uid), key=lambda r: float(r.get("created_at") or 0))
+        # Newest first, matching Agent Kit 0.17's SessionPage contract.
+        records = sorted(await directory.list(uid), key=lambda r: float(r.get("created_at") or 0), reverse=True)
         # One Redis round trip for every session's closed flag (not one pipeline each).
         flags = await closed_flags(store, [r["session_id"] for r in records])
-        sessions = []
-        for record, closed in zip(records, flags):
-            summary = _summary(record, closed=closed or bool(record.get("closed")))
-            # The console skips a ?s= / remembered session with no first-message preview when
-            # a newer one exists (ui bootSession.chooseBootSession). We don't keep the first
-            # message, so the title stands in; the console shows it in the same place.
-            summary["initial_user_message"] = summary["label"]
-            sessions.append(summary)
-        return JSONResponse(sessions, headers=NO_STORE)
+        workflows_url = _temporal_workflows_url()
+        sessions = [
+            _console_session(record, closed=closed or bool(record.get("closed")), workflows_url=workflows_url)
+            for record, closed in zip(records, flags)
+        ]
+        return JSONResponse({"sessions": sessions, "next_page_token": None}, headers=NO_STORE)
+
+    @router.get("/sessions/{session_id}")
+    async def get_session(session_id: str, uid: str = Depends(user_id)):
+        root = await owners.root_if_owned(session_id, uid)
+        if root is None:
+            raise not_found()
+        workflows_url = _temporal_workflows_url()
+        if root == session_id:
+            record = await directory.get(uid, session_id)
+            if record is not None:
+                closed = bool(record.get("closed")) or (await closed_flags(store, [session_id]))[0]
+                return JSONResponse(
+                    _console_session(record, closed=closed, workflows_url=workflows_url),
+                    headers=NO_STORE,
+                )
+        try:
+            desc = await (await temporal()).get_workflow_handle(session_id).describe()
+        except RPCError as exc:
+            if exc.status == RPCStatusCode.NOT_FOUND:
+                raise not_found() from None
+            raise
+        status = getattr(desc, "status", None) or WorkflowExecutionStatus.RUNNING
+        closed = status != WorkflowExecutionStatus.RUNNING
+        start_time = getattr(desc, "start_time", None)
+        payload: dict[str, Any] = {
+            "workflow_id": session_id,
+            "agent_workflow_type": getattr(desc, "workflow_type", AGENT_WORKFLOW_TYPE) or AGENT_WORKFLOW_TYPE,
+            "label": CODING_AGENT_LABEL if root == session_id else getattr(desc, "workflow_type", "Subagent"),
+            "created_at": start_time.timestamp() if start_time is not None else 0.0,
+            "execution_status": status.name,
+            "closed": closed,
+            "title": None,
+        }
+        if workflows_url is not None:
+            payload["temporal_workflows_url"] = workflows_url
+        return JSONResponse(payload, headers=NO_STORE)
 
     @router.post("/sessions")
     async def create_session(uid: str = Depends(user_id)):
         raise HarnessError(
             403, "forbidden", "Start coding sessions from the app; the console opens sessions you already have."
         )
+
+    @router.get("/eval-suites")
+    async def list_eval_suites(uid: str = Depends(user_id)):
+        return JSONResponse({"eval_suites": []}, headers=NO_STORE)
+
+    @router.get("/evals")
+    async def list_evals(uid: str = Depends(user_id)):
+        return JSONResponse({"evals": [], "next_page_token": None}, headers=NO_STORE)
+
+    @router.get("/experiments")
+    async def list_experiments(uid: str = Depends(user_id)):
+        return JSONResponse({"experiments": [], "next_page_token": None}, headers=NO_STORE)
 
     @router.post("/files/view")
     async def view_file(uid: str = Depends(user_id)):

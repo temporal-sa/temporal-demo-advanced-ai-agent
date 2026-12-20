@@ -39,6 +39,7 @@ FOREIGN_ORIGIN = "https://evil.example.com"
 def console_routes(sid: str) -> list[tuple[str, str, dict[str, Any] | None, dict[str, Any] | None]]:
     """Every console API route that names a session, as the console calls it."""
     return [
+        ("GET", f"/sessions/{sid}", None, None),
         ("GET", "/attach", None, {"session_id": sid, "from_offset": 0}),
         ("POST", "/messages", {"session_id": sid, "message": {"type": "chat", "payload": {"text": "hi"}}}, None),
         ("POST", "/approve", {"session_id": sid, "tool_id": "t", "approved": True}, None),
@@ -64,6 +65,9 @@ def console_routes(sid: str) -> list[tuple[str, str, dict[str, Any] | None, dict
 ALL_API_ROUTES: list[tuple[str, str, dict[str, Any] | None, dict[str, Any] | None]] = [
     ("GET", "/agents", None, None),
     ("GET", "/sessions", None, None),
+    ("GET", "/eval-suites", None, None),
+    ("GET", "/evals", None, None),
+    ("GET", "/experiments", None, None),
     ("POST", "/sessions", {"agent_workflow_type": AGENT_WORKFLOW_TYPE}, None),
     *console_routes("coding-agent-0000000000000000"),
 ]
@@ -210,6 +214,9 @@ class OwnershipTests(ConsoleTestBase):
         self.temporal.workflows[sub] = FakeWorkflow("TaskAgent", parent_id=sid)
         for wid in (sid, sub):
             with self.subTest(wid=wid):
+                r = self.client.get(f"/console/api/sessions/{wid}", headers=A)
+                self.assertEqual(r.status_code, 200, r.text)
+                self.assertEqual(r.json()["workflow_id"], wid)
                 self.assertEqual(self.client.get(f"/console/api/status/{wid}", headers=A).status_code, 200)
                 r = self.client.get(f"/console/api/workflow-status/{wid}", headers=A)
                 self.assertEqual(r.status_code, 200)
@@ -252,16 +259,33 @@ class SessionListTests(ConsoleTestBase):
         r = self.client.get("/console/api/sessions", headers=A)
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.headers["cache-control"], "no-store")
-        rows = r.json()
-        # Oldest first, like the harness session manager.
-        self.assertEqual([s["workflow_id"] for s in rows], [a1, a2])
+        page = r.json()
+        self.assertIsNone(page["next_page_token"])
+        rows = page["sessions"]
+        # Newest first, matching Agent Kit 0.17's SessionPage contract.
+        self.assertEqual([s["workflow_id"] for s in rows], [a2, a1])
+        self.assertEqual([s["title"] for s in rows], ["two", "one"])
         for row in rows:
             self.assertEqual(row["agent_workflow_type"], AGENT_WORKFLOW_TYPE)
+            self.assertEqual(row["label"], console.CODING_AGENT_LABEL)
             self.assertEqual(row["execution_status"], "RUNNING")
             self.assertFalse(row["closed"])
-            # Non-null, so the console opens a ?s= deep link even when a newer session exists.
-            self.assertEqual(row["initial_user_message"], row["label"])
-        self.assertEqual([s["workflow_id"] for s in self.client.get("/console/api/sessions", headers=B).json()], [b1])
+        self.assertEqual(
+            [s["workflow_id"] for s in self.client.get("/console/api/sessions", headers=B).json()["sessions"]],
+            [b1],
+        )
+
+    def test_get_session_returns_owned_session_by_id(self) -> None:
+        sid = self.create(A, title="Review the diff.")
+        r = self.client.get(f"/console/api/sessions/{sid}", headers=A)
+        self.assertEqual(r.status_code, 200, r.text)
+        body = r.json()
+        self.assertEqual(body["workflow_id"], sid)
+        self.assertEqual(body["title"], "Review the diff.")
+        self.assertEqual(body["label"], console.CODING_AGENT_LABEL)
+        self.assertEqual(body["agent_workflow_type"], AGENT_WORKFLOW_TYPE)
+        self.assertFalse(body["closed"])
+        self.assertEqual(self.client.get(f"/console/api/sessions/{sid}", headers=B).status_code, 404)
 
     def test_create_is_refused(self) -> None:
         for body in ({"agent_workflow_type": AGENT_WORKFLOW_TYPE}, {"agent_workflow_type": AGENT_WORKFLOW_TYPE, "data": {}}):
@@ -269,17 +293,25 @@ class SessionListTests(ConsoleTestBase):
             self.assertEqual(r.status_code, 403, r.text)
             self.assertEqual(r.json()["error"], "forbidden")
         self.assertEqual(self.temporal.starts, [])
-        self.assertEqual(self.client.get("/console/api/sessions", headers=A).json(), [])
+        self.assertEqual(self.client.get("/console/api/sessions", headers=A).json(), {"sessions": [], "next_page_token": None})
 
     def test_agents_is_coding_agent_only_and_never_boot_started(self) -> None:
         r = self.client.get("/console/api/agents", headers=A)
         self.assertEqual(r.status_code, 200, r.text)
         agents = r.json()["agents"]
         self.assertEqual([a["workflow_type"] for a in agents], [AGENT_WORKFLOW_TYPE])
+        self.assertFalse(agents[0]["retired"])
         # Required init data: the console's boot never auto-creates a session.
         self.assertTrue(agents[0]["init_data"]["required"])
         # The fake has no workflow service: readiness degrades to "unknown", not a 500.
         self.assertEqual(agents[0]["worker"]["status"], "unknown")
+
+    def test_eval_routes_return_empty_pages(self) -> None:
+        self.assertEqual(self.client.get("/console/api/eval-suites", headers=A).json(), {"eval_suites": []})
+        self.assertEqual(self.client.get("/console/api/evals", headers=A).json(), {"evals": [], "next_page_token": None})
+        self.assertEqual(
+            self.client.get("/console/api/experiments", headers=A).json(), {"experiments": [], "next_page_token": None}
+        )
 
     def test_other_api_paths_are_404(self) -> None:
         for method, path in (("POST", "/chat"), ("GET", "/states"), ("GET", "/sessions/x/logs/y"), ("DELETE", "/sessions/x")):
@@ -331,7 +363,7 @@ class ReviewFixTests(ConsoleTestBase):
         self.store.meta = no_single_meta  # type: ignore[method-assign]
         r = self.client.get("/console/api/sessions", headers=A)
         self.assertEqual(r.status_code, 200, r.text)
-        self.assertEqual(sorted(s["workflow_id"] for s in r.json()), sorted(ids))
+        self.assertEqual(sorted(s["workflow_id"] for s in r.json()["sessions"]), sorted(ids))
 
 
 class FlagTests(unittest.TestCase):
@@ -396,7 +428,7 @@ class RealAuthTests(unittest.TestCase):
                     client.cookies.set(SESSION_COOKIE, create_session_token(user_from_local_username("demo")))
                     r = client.get("/console/api/sessions")
                     self.assertEqual(r.status_code, 200, r.text)
-                    self.assertEqual(r.json(), [])
+                    self.assertEqual(r.json(), {"sessions": [], "next_page_token": None})
                     client.cookies.clear()
                 with mock.patch.dict(os.environ, {"SIMPLE_CHAT_AUTH_MODE": "catalog"}):
                     self.assertEqual(client.get("/console/api/sessions").status_code, 401)
