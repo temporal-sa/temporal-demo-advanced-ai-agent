@@ -23,9 +23,9 @@ log = logging.getLogger(__name__)
 # Default allowlist (PRD S6). Override per environment with AGENT_MODELS_<PROVIDER>, a
 # comma-separated list whose first entry is that provider's default.
 DEFAULT_ALLOWLIST: dict[Provider, tuple[str, ...]] = {
+    "google": ("gemini-4-hydrogen", "gemini-4-neon"),
     "anthropic": ("claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-5"),
     "openai": ("gpt-5.5", "gpt-5.4-mini"),
-    "google": ("gemini-3.6-flash", "gemini-3.1-pro-preview"),
 }
 
 _KEY_ENV: dict[Provider, tuple[str, ...]] = {
@@ -86,9 +86,11 @@ def _build(provider: Provider, name: str) -> Model:
         from pydantic_ai.providers.google import GoogleProvider
 
         key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+        # Pin v1beta: google-genai 3.x defaults to v1, while the Fieldkit LLM Gateway only
+        # allows /v1beta/models/... paths for Gemini.
         client = genai.Client(
             api_key=key,
-            http_options=HttpOptions(retry_options=HttpRetryOptions(attempts=1)),
+            http_options=HttpOptions(api_version="v1beta", retry_options=HttpRetryOptions(attempts=1)),
         )
         return GoogleModel(name, provider=GoogleProvider(client=client))
     raise ValueError(f"unknown provider {provider!r}")
@@ -143,4 +145,12 @@ def settings_for(choice: ModelChoice, *, session_id: str, web_search: bool = Fal
             # With web search on, ask for the pages it used (the reply's sources list).
             **({"openai_include_web_search_sources": True} if web_search else {}),
         )
+    if choice.provider == "google":
+        from pydantic_ai.models.google import GoogleModelSettings
+
+        # Gemini 4 (Hydrogen/Neon) counts thinking tokens against max_output_tokens; 64K
+        # matches its synchronous output limit so thinking at higher effort doesn't truncate
+        # replies. Pydantic AI translates unified `thinking=effort` to thinking_level +
+        # include_thoughts=True using its Gemini 4 profile.
+        return GoogleModelSettings(max_tokens=65_536, thinking=effort)
     return ModelSettings(max_tokens=16_000, thinking=effort)

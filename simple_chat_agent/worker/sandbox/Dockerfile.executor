@@ -22,7 +22,7 @@ RUN apt-get update \
         tini \
         util-linux \
     && rm -rf /var/lib/apt/lists/* \
-    && pip install --no-cache-dir "fastapi==0.165.0" "uvicorn==0.54.0" "pydantic==2.14.4" \
+    && pip install --no-cache-dir "fastapi==0.168.3" "uvicorn==0.58.0" "pydantic==2.14.4" \
     # pytest is preinstalled for the agent: the demo fixture's tests run with network off.
     && pip install --no-cache-dir "pytest==9.2.0" \
     && groupadd --gid 65532 sandbox \

@@ -514,7 +514,7 @@ class SessionTests(AgentRoutesTestBase):
     def test_create_defaults_and_local_never_ask(self) -> None:
         s = self.create()
         init = self.temporal.starts[-1]["args"][1]
-        self.assertEqual(init.model.registry_key, "anthropic:claude-sonnet-5-5")
+        self.assertEqual(init.model.registry_key, "google:gemini-4-hydrogen")
         self.assertEqual(init.posture, "trust_safe")
         self.assertEqual(s["label"], "New session")
         self.create(posture="never_ask")
@@ -530,7 +530,7 @@ class SessionTests(AgentRoutesTestBase):
         body = {
             "agent_workflow_type": AGENT_WORKFLOW_TYPE,
             "session_id": "conv-42",
-            "data": {"model": {"provider": "google", "model": "gemini-3.5-flash"}, "title": "From harness"},
+            "data": {"model": {"provider": "google", "model": "gemini-4-hydrogen"}, "title": "From harness"},
         }
         first = self.client.post("/api/agent/sessions", json=body, headers=A).json()
         again = self.client.post("/api/agent/sessions", json=body, headers=A).json()
@@ -695,7 +695,7 @@ class DirectorySyncTests(AgentRoutesTestBase):
             self.assertEqual(start["arg"].owner_digest, owner_digest("alice"))
             self.assertEqual(start["search_attributes"].get(OWNER_SEARCH_ATTRIBUTE), owner_digest("alice"))
         record = starts[0]["start_signal_args"][0]
-        self.assertEqual((record.session_id, record.title, record.model), (sid, "first", "anthropic:claude-sonnet-5-5"))
+        self.assertEqual((record.session_id, record.title, record.model), (sid, "first", "google:gemini-4-hydrogen"))
         self.assertEqual(starts[1]["start_signal_args"][0].title, "second")
         self.assertEqual(starts[2]["start_signal_args"], [sid])
         self.assertEqual(self.temporal.updates, [])
@@ -970,10 +970,13 @@ class ConfigTests(AgentRoutesTestBase):
         self.assertEqual(r.status_code, 200)
         c = r.json()
         self.assertEqual(c["environment"], "catalog")
-        self.assertEqual([p["provider"] for p in c["providers"]], ["anthropic", "openai", "google"])
-        self.assertEqual(c["default_model"], {"provider": "anthropic", "model": "claude-sonnet-5-5"})
+        self.assertEqual([p["provider"] for p in c["providers"]], ["google", "anthropic", "openai"])
+        self.assertEqual(c["default_model"], {"provider": "google", "model": "gemini-4-hydrogen"})
         self.assertIn("never_ask", [p["id"] for p in c["postures"]])
         self.assertEqual(c["effort_options"], ["low", "medium", "high"])
+        hydrogen = next(m for m in c["models"] if m["id"] == "gemini-4-hydrogen")
+        self.assertEqual((hydrogen["max_input_tokens"], hydrogen["max_output_tokens"]), (1_048_576, 65_536))
+        self.assertEqual(hydrogen["display_name"], "Gemini 4 Hydrogen")
         sonnet = next(m for m in c["models"] if m["id"] == "claude-sonnet-5-5")
         self.assertEqual((sonnet["max_input_tokens"], sonnet["max_output_tokens"]), (1_000_000, 128_000))
         self.assertEqual(sonnet["display_name"], "Claude Sonnet 5.5")
@@ -1764,7 +1767,7 @@ class ProductViewConfigTests(AgentRoutesTestBase):
 
     def test_picker_fields(self) -> None:
         c = self.config()
-        self.assertEqual(c["default_model"], {"provider": "anthropic", "model": "claude-sonnet-5-5"})
+        self.assertEqual(c["default_model"], {"provider": "google", "model": "gemini-4-hydrogen"})
         for provider in c["providers"]:
             self.assertTrue(provider["label"])
             self.assertIn(provider["default_model"], [m["id"] for m in provider["models"]])
@@ -1798,7 +1801,7 @@ class ProductViewConfigTests(AgentRoutesTestBase):
             c = self.config()
             self.assertEqual(
                 c["auto_mode"],
-                {"available": True, "judge": "llm", "judge_model": "anthropic:claude-haiku-5-5", "reason": None},
+                {"available": True, "judge": "llm", "judge_model": "google:gemini-4-hydrogen", "reason": None},
             )
             c = self.config(AGENT_JUDGE_MODEL="not-a-spec")
             self.assertFalse(c["auto_mode"]["available"])

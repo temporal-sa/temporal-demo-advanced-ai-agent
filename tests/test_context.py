@@ -459,7 +459,7 @@ class BudgetHelperTests(unittest.TestCase):
         self.assertEqual(model_limits("someone:else"), (128_000, 16_000))
 
     def test_budget_for_clamps_output_reservation(self) -> None:
-        b = budget_for("google:gemini-3.6-flash", reserve_output_tokens=500_000)
+        b = budget_for("google:gemini-4-hydrogen", reserve_output_tokens=500_000)
         self.assertEqual(b.reserve_output_tokens, 65_536)
 
 
@@ -503,7 +503,7 @@ def _openai_error(status: int, body: dict) -> ModelHTTPError:
 def _gemini_error(status: int, body: dict) -> ModelHTTPError:
     # pydantic_ai.models.google maps errors.APIError inline: ModelHTTPError(e.code, body=e.details)
     sdk_error = genai_errors.ClientError(status, body)
-    return ModelHTTPError(status_code=sdk_error.code, model_name="gemini-3.5-flash", body=sdk_error.details)
+    return ModelHTTPError(status_code=sdk_error.code, model_name="gemini-4-hydrogen", body=sdk_error.details)
 
 
 class OverflowRecognitionTests(unittest.TestCase):

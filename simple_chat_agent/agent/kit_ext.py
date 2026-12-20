@@ -1,4 +1,4 @@
-"""Gap-fillers for temporal-agent-kit 0.12.1 and Pydantic AI 2.71.0.
+"""Gap-fillers for temporal-agent-kit 0.17.0 and Pydantic AI 2.83.0.
 
 Every use of a private Agent Kit or Pydantic AI internal lives in this module, with the source
 location it depends on, so a kit upgrade has one file to re-check
@@ -255,7 +255,11 @@ class BatchedStreamObserver(PydanticAIStreamObserver):
                 self._context, batch_interval=STREAM_BATCH_INTERVAL
             )
         )
-        self._publisher.publish(ModelInteractionStarted(model=self._model))
+        self._publisher.publish(
+            ModelInteractionStarted(
+                model_interaction_id=self._model_interaction_id, model=self._model
+            )
+        )
         return self
 
     def _emit_tool_requested(self, pub: Any, part: BaseToolCallPart) -> None:
@@ -601,7 +605,7 @@ def payload_storage() -> Any:
 def admit_message(runner: AgentWorkflowRunner, message: AgentMessage, *, message_id: str) -> None:
     """Admit a message as the ``send_agent_message`` Update would, under a caller-chosen id.
 
-    A replica of ``AgentWorkflowRunner._handle_send_agent_message`` (agent_workflow.py, 0.12.1)
+    A replica of ``AgentWorkflowRunner._admit`` (agent_workflow.py, 0.17.0)
     that takes ``message_id`` instead of minting one. The API chooses the id before the Signal
     is sent, so a browser that sent a message while no worker was running can match the
     ``message_accepted`` event to its pending message when a worker later admits it. The
@@ -609,7 +613,12 @@ def admit_message(runner: AgentWorkflowRunner, message: AgentMessage, *, message
     yield between reading the head offset and publishing ``message_accepted``. Raises
     ApplicationError when the runner's validator rejects the message.
     """
-    from temporal_agent_kit.agent_protocol import MessageAccepted, MessageDisposition
+    from temporal_agent_kit.agent_protocol import (
+        TITLE_MEMO,
+        MessageAccepted,
+        MessageDisposition,
+        title_from_message,
+    )
     from temporal_agent_kit.agent_workflow import _Admission
 
     runner._validate_send_agent_message(message)
@@ -628,6 +637,9 @@ def admit_message(runner: AgentWorkflowRunner, message: AgentMessage, *, message
         status.enqueue_message(
             _Admission(message=message, turn_id=turn_id, turn_number=turn_number, message_id=message_id)
         )
+    if not runner._titled:
+        runner._titled = True
+        workflow.upsert_memo({TITLE_MEMO: title_from_message(message)})
     runner._pub(
         turn_id,
         turn_number,

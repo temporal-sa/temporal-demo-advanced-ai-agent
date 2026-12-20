@@ -92,7 +92,7 @@
       "description": "A provider plus a model id from that provider's allowlist.",
       "properties": {
         "provider": {
-          "default": "anthropic",
+          "default": "google",
           "enum": [
             "anthropic",
             "openai",
@@ -102,7 +102,7 @@
           "type": "string"
         },
         "model": {
-          "default": "claude-sonnet-5-5",
+          "default": "gemini-4-hydrogen",
           "title": "Model",
           "type": "string"
         },

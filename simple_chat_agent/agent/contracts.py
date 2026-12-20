@@ -40,8 +40,8 @@ CARRIED_STATE_VERSION = 1
 class ModelChoice(BaseModel):
     """A provider plus a model id from that provider's allowlist."""
 
-    provider: Provider = "anthropic"
-    model: str = "claude-sonnet-5-5"
+    provider: Provider = "google"
+    model: str = "gemini-4-hydrogen"
     effort: Literal["low", "medium", "high"] | None = None
 
     @property

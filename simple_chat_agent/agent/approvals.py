@@ -619,7 +619,7 @@ def pre_rule_verdict(tool_name: str, tool_input: Mapping[str, Any]) -> AutoAppro
 # ---------------------------------------------------------------------------
 
 JUDGE_ACTIVITY_NAME = "judge_tool_call"
-DEFAULT_JUDGE_MODEL = "anthropic:claude-haiku-5-5"
+DEFAULT_JUDGE_MODEL = "google:gemini-4-hydrogen"
 JUDGE_MODEL_ENV = "AGENT_JUDGE_MODEL"
 # PRD §5.8: 2 attempts, 20 s schedule-to-close. 15 s per attempt (PRD A15).
 JUDGE_SCHEDULE_TO_CLOSE = timedelta(seconds=20)
@@ -934,6 +934,16 @@ def _judge_model_spec() -> tuple[str, str]:
 
 
 def _judge_settings(provider: str) -> Any:
+    if provider == "google":
+        from pydantic_ai.models.google import GoogleModelSettings
+
+        # Gemini 4 counts thinking tokens against max_output_tokens and defaults to high
+        # thinking; low thinking with 2048 tokens keeps structured JudgeOutput fast and safe.
+        return GoogleModelSettings(
+            max_tokens=2048,
+            thinking="low",
+            timeout=JUDGE_START_TO_CLOSE.total_seconds() - 1,
+        )
     if provider == "anthropic":
         from pydantic_ai.models.anthropic import AnthropicModelSettings
 

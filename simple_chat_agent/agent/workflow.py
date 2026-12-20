@@ -1,4 +1,4 @@
-"""CodingAgent: the coding agent's workflow, on temporal-agent-kit 0.12.1.
+"""CodingAgent: the coding agent's workflow, on temporal-agent-kit 0.17.0.
 
 A bare ``@workflow.defn`` (not ``@agent.defn``) so that we own ``run`` and can continue as
 new between turns, which the harness's generated run cannot do (CTO memo 001, CTO-5). The

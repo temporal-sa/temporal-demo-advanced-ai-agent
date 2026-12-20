@@ -141,16 +141,16 @@ def turn_script(with_child: bool = True) -> list[tuple[AgentEvent, int]]:
         (item(MessageAccepted(handler="chat", payload={}, disposition="opened"), ts=t0), 1),
         (item(TurnStarted(), msg=None, ts=t0 + 1), 2),
         (item(MessageHandlerStart(), ts=t0 + 2), 3),
-        (item(ModelInteractionStarted(model="claude"), ts=t0 + 3), 4),
-        (item(ReplyDelta(text="Hello "), ts=t0 + 4), 5),
-        (item(ModelInteractionEnded(model="claude", usage=TokenUsage(input_tokens=10, output_tokens=2)), ts=t0 + 5), 6),
+        (item(ModelInteractionStarted(model_interaction_id="m1", model="claude"), ts=t0 + 3), 4),
+        (item(ReplyDelta(model_interaction_id="m1", text="Hello "), ts=t0 + 4), 5),
+        (item(ModelInteractionEnded(model_interaction_id="m1", model="claude", usage=TokenUsage(input_tokens=10, output_tokens=2)), ts=t0 + 5), 6),
     ]
     if with_child:
         entries += [
             (item(SubagentStarted(subagent_id=CHILD, agent_key="helper", workflow_id="child-wf-1"), ts=t0 + 6), 7),
             # Child frames share the root position before them.
             (item(TurnStarted(), agent=CHILD, turn="ct", msg=None, ts=t0 + 7), 7),
-            (item(ReplyDelta(text="child says hi"), agent=CHILD, turn="ct", ts=t0 + 8), 7),
+            (item(ReplyDelta(model_interaction_id="mc1", text="child says hi"), agent=CHILD, turn="ct", ts=t0 + 8), 7),
             (item(TurnEnded(), agent=CHILD, turn="ct", msg=None, ts=t0 + 9), 7),
         ]
     entries.append((item(TurnEnded(), msg=None, ts=t0 + 10), 8 if with_child else 7))
@@ -626,7 +626,7 @@ class FixPassTests(_RedisCase):
         self.assertEqual(await self.store.agent_id_of("child-wf-1"), CHILD)
 
     async def test_minor9_identical_child_frames_both_survive_takeover(self) -> None:
-        same = item(ReplyDelta(text="ok"), agent=CHILD, turn="ct", ts=5000.0)
+        same = item(ReplyDelta(model_interaction_id="mc1", text="ok"), agent=CHILD, turn="ct", ts=5000.0)
         entries = turn_script()
         entries = entries[:9] + [(same, 7), (same, 7)] + entries[9:]
         await self.forward_partial(entries, 10)  # the first copy stored, then the holder dies
@@ -814,7 +814,7 @@ class SubagentMarkerTests(_RedisCase):
             ro += 1
             entries.append((self.sent(t, 1006.0 + t), ro))
             entries.append((item(TurnStarted(), agent=CHILD, turn=f"c{t}", n=t, msg=None, ts=1100.0 + t), ro))
-            entries.append((item(ReplyDelta(text=f"turn {t}"), agent=CHILD, turn=f"c{t}", n=t, ts=1110.0 + t), ro))
+            entries.append((item(ReplyDelta(model_interaction_id=f"mc{t}", text=f"turn {t}"), agent=CHILD, turn=f"c{t}", n=t, ts=1110.0 + t), ro))
             if t in end_of:
                 entries.append((item(TurnEnded(), agent=CHILD, turn=f"c{t}", n=t, msg=None, ts=1120.0 + t), ro))
         return entries

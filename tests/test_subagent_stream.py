@@ -149,7 +149,7 @@ class MergeReapTests(unittest.IsolatedAsyncioTestCase):
 
         def child(sub: str) -> list[AgentEvent]:
             events = [ev(TurnStarted(), agent=sub, turn=1, turn_id="c")]
-            events += [ev(ReplyDelta(text=f"{i} "), agent=sub, turn=1, turn_id="c") for i in range(12)]
+            events += [ev(ReplyDelta(text=f"{i} ", model_interaction_id="m1"), agent=sub, turn=1, turn_id="c") for i in range(12)]
             return events + [ev(TurnEnded(), agent=sub, turn=1, turn_id="c")]
 
         root = [ev(TurnStarted(), agent="r", turn=1), ev(sent("a"), agent="r", turn=1), ev(sent("b"), agent="r", turn=1),
@@ -157,7 +157,7 @@ class MergeReapTests(unittest.IsolatedAsyncioTestCase):
         hold = asyncio.Event()
 
         def mount(cls: Any, client: Any, *, workflow_id: str, is_child: bool, mount_index: int, from_offset: int,
-                  skip_until_turn_id: str | None = None) -> Any:
+                  skip_until_turn_id: str | None = None, run_id: str | None = None) -> Any:
             if workflow_id == ROOT:
                 events = _scripted(root, 0.0, hold)
             else:
