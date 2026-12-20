@@ -25,9 +25,9 @@ TASK = (
 )
 
 PROVIDERS = {
+    "google": {"provider": "google", "model": "gemini-4-hydrogen", "effort": "medium"},
     "anthropic": {"provider": "anthropic", "model": "claude-sonnet-5-5", "effort": "medium"},
     "openai": {"provider": "openai", "model": "gpt-5.5", "effort": "medium"},
-    "google": {"provider": "google", "model": "gemini-3.6-flash", "effort": "medium"},
 }
 
 

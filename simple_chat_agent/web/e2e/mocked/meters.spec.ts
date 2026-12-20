@@ -93,7 +93,7 @@ test("no provider reports cache reads: the cache meter reads \"not reported\", n
     api,
     usageOnly([
       { usage: { input: 2500, output: 120, cacheRead: null }, provider: "openai", model: "gpt-5.5" },
-      { usage: { input: 1500, output: 80, cacheRead: null }, provider: "google", model: "gemini-3.5-flash" },
+      { usage: { input: 1500, output: 80, cacheRead: null }, provider: "google", model: "gemini-4-hydrogen" },
     ]),
     { session_id: sessionId("meters-nocache") },
   );

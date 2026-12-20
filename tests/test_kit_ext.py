@@ -45,11 +45,11 @@ class HarnessInternals(unittest.TestCase):
         self.assertIn("self._joining", inspect.getsource(AgentWorkflowRunner.__init__))
 
     def test_admission_replica_matches_harness(self) -> None:
-        """kit_ext.admit_message replicates _handle_send_agent_message; the original must
-        still mint ids and publish MessageAccepted the way the replica assumes."""
+        """kit_ext.admit_message replicates AgentWorkflowRunner._admit; the original must
+        still mint ids, title the workflow, and publish MessageAccepted the way the replica assumes."""
         from temporal_agent_kit.agent_workflow import AgentWorkflowRunner, _Admission
 
-        src = inspect.getsource(AgentWorkflowRunner._handle_send_agent_message)
+        src = inspect.getsource(AgentWorkflowRunner._admit)
         for needle in (
             "message_id = str(workflow.uuid4())",
             "self._status.join_turn()",
@@ -59,6 +59,7 @@ class HarnessInternals(unittest.TestCase):
             "MessageDisposition.QUEUED",
             "MessageDisposition.OPENED",
             "MessageAccepted(",
+            "TITLE_MEMO",
         ):
             self.assertIn(needle, src)
         self.assertEqual(
@@ -81,9 +82,44 @@ class HarnessInternals(unittest.TestCase):
         from temporal_agent_kit.ai_sdks.pydantic_ai import PydanticAIStreamObserver
 
         src = inspect.getsource(PydanticAIStreamObserver.__init__)
-        for attr in ("self._context", "self._model", "self._stack", "self._publisher"):
+        for attr in ("self._context", "self._model", "self._model_interaction_id", "self._stack", "self._publisher"):
             self.assertIn(attr, src)
         self.assertTrue(callable(getattr(PydanticAIStreamObserver, "_emit_tool_requested", None)))
+
+    def test_batched_observer_enter_publishes_interaction_started_with_id(self) -> None:
+        import asyncio
+        from contextlib import asynccontextmanager
+        from unittest import mock
+
+        from temporal_agent_kit.agent_protocol import ModelInteractionEnded, ModelInteractionStarted
+        from temporal_agent_kit.agent_workflow import AgentWorkflowRunner
+
+        from simple_chat_agent.agent.kit_ext import BatchedStreamObserver
+
+        published: list[object] = []
+
+        class _FakePublisher:
+            def publish(self, event: object) -> None:
+                published.append(event)
+
+        @asynccontextmanager
+        async def _fake_publisher(_context: object, **_kwargs: object):
+            yield _FakePublisher()
+
+        async def run() -> None:
+            with mock.patch.object(AgentWorkflowRunner, "publisher_from_activity", side_effect=_fake_publisher):
+                obs = BatchedStreamObserver(object(), model="gemini-4-hydrogen")  # type: ignore[arg-type]
+                async with obs:
+                    pass
+                self.assertEqual(len(published), 2)
+                started, ended = published
+                self.assertIsInstance(started, ModelInteractionStarted)
+                self.assertIsInstance(ended, ModelInteractionEnded)
+                self.assertEqual(started.model, "gemini-4-hydrogen")
+                self.assertEqual(started.model_interaction_id, obs._model_interaction_id)
+                self.assertEqual(ended.model_interaction_id, obs._model_interaction_id)
+
+        asyncio.run(run())
 
     def test_adapter_helpers_exist(self) -> None:
         """per_run_toolset reuses the harness adapter's private schema and runner helpers."""
@@ -149,6 +185,25 @@ class PydanticAIInternals(unittest.TestCase):
         from pydantic_ai.durable_exec.temporal import _agent
 
         self.assertIn("tool_config_key='temporal'", inspect.getsource(_agent))
+
+    def test_google_gemini_4_uses_v1beta_and_thinking_level(self) -> None:
+        from unittest import mock
+
+        from pydantic_ai.models import ModelRequestParameters
+
+        from simple_chat_agent.agent.contracts import ModelChoice
+        from simple_chat_agent.agent.model_registry import _build, settings_for
+
+        with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "test-key-not-used"}):
+            for model_id in ("gemini-4-hydrogen", "gemini-4-neon"):
+                m = _build("google", model_id)
+                self.assertEqual(m.client._api_client._http_options.api_version, "v1beta")
+                s = settings_for(ModelChoice(provider="google", model=model_id, effort="medium"), session_id="s1")
+                self.assertEqual(s["max_tokens"], 65_536)
+                self.assertEqual(s["thinking"], "medium")
+                translated = m._translate_thinking(s, ModelRequestParameters(thinking="medium"))
+                self.assertEqual(translated["include_thoughts"], True)
+                self.assertEqual(translated["thinking_level"], "MEDIUM")
 
 
 class CloseWithNote(unittest.TestCase):

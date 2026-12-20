@@ -790,12 +790,15 @@ class EvaluatorWiring(unittest.TestCase):
 
     def test_judge_model_config(self) -> None:
         with patch.dict(os.environ, {approvals.JUDGE_MODEL_ENV: ""}):
-            self.assertEqual(approvals._judge_model_spec(), ("anthropic", "claude-haiku-5-5"))
+            self.assertEqual(approvals._judge_model_spec(), ("google", "gemini-4-hydrogen"))
         with patch.dict(os.environ, {approvals.JUDGE_MODEL_ENV: "openai:gpt-5.4-mini"}):
             self.assertEqual(approvals._judge_model_spec(), ("openai", "gpt-5.4-mini"))
         with patch.dict(os.environ, {approvals.JUDGE_MODEL_ENV: "nocolon"}):
             with self.assertRaises(ApplicationError):
                 approvals._judge_model_spec()
+        google_settings = approvals._judge_settings("google")
+        self.assertEqual(google_settings["max_tokens"], 2048)
+        self.assertEqual(google_settings["thinking"], "low")
         settings = approvals._judge_settings("anthropic")
         self.assertEqual(settings["anthropic_thinking"], {"type": "disabled"})
         self.assertEqual(settings["anthropic_effort"], "low")
@@ -1160,7 +1163,7 @@ class LiveJudge(unittest.IsolatedAsyncioTestCase):
         answer, decision = await self.judge(
             "edit_file", {"path": "src/refund.py", "old": "amount > 0", "new": "amount >= 0"}
         )
-        self.assertEqual(answer.model, "anthropic:claude-haiku-5-5")
+        self.assertEqual(answer.model, "google:gemini-4-hydrogen")
         self.assertIn(decision.verdict, (APPROVE, ESCALATE))
 
 

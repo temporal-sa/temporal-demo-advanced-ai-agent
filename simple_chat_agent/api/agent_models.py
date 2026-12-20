@@ -20,31 +20,31 @@ from simple_chat_agent.agent.contracts import ModelChoice, Posture, Provider
 
 # Keep in step with model_registry.DEFAULT_ALLOWLIST (first entry is the provider default).
 DEFAULT_ALLOWLIST: dict[Provider, tuple[str, ...]] = {
+    "google": ("gemini-4-hydrogen", "gemini-4-neon"),
     "anthropic": ("claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-5"),
     "openai": ("gpt-5.5", "gpt-5.4-mini"),
-    "google": ("gemini-3.6-flash", "gemini-3.1-pro-preview"),
 }
 
-PROVIDER_LABELS: dict[Provider, str] = {"anthropic": "Anthropic", "openai": "OpenAI", "google": "Google"}
+PROVIDER_LABELS: dict[Provider, str] = {"google": "Google", "anthropic": "Anthropic", "openai": "OpenAI"}
 
 DISPLAY_NAMES: dict[str, str] = {
+    "gemini-4-hydrogen": "Gemini 4 Hydrogen",
+    "gemini-4-neon": "Gemini 4 Neon",
     "claude-sonnet-5-5": "Claude Sonnet 5.5",
     "claude-haiku-5-5": "Claude Haiku 5.5",
     "claude-opus-5-5": "Claude Opus 5.5",
     "gpt-5.5": "GPT-5.5",
     "gpt-5.4-mini": "GPT-5.4 mini",
-    "gemini-3.6-flash": "Gemini 3.6 Flash",
-    "gemini-3.1-pro-preview": "Gemini 3.1 Pro (preview)",
 }
 
 # "fast" models are the ones subagents use (runtime.FAST_MODELS); everything else is "mid"
 # unless it is a provider's top model.
 TIERS: dict[str, str] = {
+    "gemini-4-hydrogen": "fast",
     "claude-haiku-5-5": "fast",
     "gpt-5.4-mini": "fast",
-    "gemini-3.6-flash": "fast",
+    "gemini-4-neon": "top",
     "claude-opus-5-5": "top",
-    "gemini-3.1-pro-preview": "top",
 }
 
 EFFORT_OPTIONS: tuple[str, ...] = ("low", "medium", "high")
@@ -77,7 +77,7 @@ def is_allowed(choice: ModelChoice) -> bool:
 
 def default_model() -> ModelChoice:
     lists = allowlist()
-    provider: Provider = "anthropic" if lists.get("anthropic") else next(iter(lists))
+    provider: Provider = "google" if lists.get("google") else next(iter(lists))
     return ModelChoice(provider=provider, model=lists[provider][0])
 
 
