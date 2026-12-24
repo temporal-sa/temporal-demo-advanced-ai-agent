@@ -61,7 +61,7 @@ function prefersReducedMotion(): boolean {
  * gap), and shows everything at once when not streaming or with reduced motion.
  */
 export function useSmoothText(target: string, streaming: boolean): string {
-  const [shown, setShown] = useState(streaming ? "" : target);
+  const [shown, setShown] = useState(streaming && typeof window !== "undefined" ? "" : target);
   const shownRef = useRef(shown);
   shownRef.current = shown;
   useEffect(() => {

@@ -20,6 +20,25 @@ describe("buildItems", () => {
     expect(items[0]).toMatchObject({ kind: "thinking", text: "", thoughtTokens: 1204 });
   });
 
+  it("shows a running thinking row while a live call thinks, then stops running once output begins", () => {
+    const live = { live: true, interrupted: false };
+    // Before first thought delta arrives: still shows a running thinking row.
+    const waiting = buildItems({ id: "m", parts: [call("running")] }, live);
+    expect(waiting).toMatchObject([{ kind: "thinking", text: "", running: true }]);
+    // While thought deltas stream in: keeps running=true so the UI auto-expands them.
+    const streamingThoughts = buildItems({ id: "m", parts: [call("running"), thought("Checking "), thought("the diff")] }, live);
+    expect(streamingThoughts).toMatchObject([{ kind: "thinking", text: "Checking the diff", running: true }]);
+    // Once reply text begins: thinking is no longer running (collapses cleanly), reply streams.
+    const answering = buildItems({ id: "m", parts: [call("running"), thought("Checking the diff"), text("Here it is")] }, live);
+    expect(answering).toMatchObject([
+      { kind: "thinking", text: "Checking the diff", running: false },
+      { kind: "text", text: "Here it is", streaming: true },
+    ]);
+    // A live call that emits output with no thoughts drops the temporary thinking row.
+    const noThoughts = buildItems({ id: "m", parts: [call("running"), text("Direct answer")] }, live);
+    expect(kinds(noThoughts)).toEqual(["text"]);
+  });
+
   it("groups consecutive read-only calls of one tool, but not ones waiting for approval", () => {
     const items = buildItems(
       { id: "m", parts: [call(), tool("read_file"), tool("read_file"), tool("read_file"), tool("edit_file"), tool("read_file", { state: "awaiting_approval" }), tool("read_file")] },

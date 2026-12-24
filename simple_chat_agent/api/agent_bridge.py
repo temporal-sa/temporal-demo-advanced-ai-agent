@@ -92,6 +92,10 @@ IDLE_WATCH_SECONDS = float(os.environ.get("AGENT_BRIDGE_IDLE_WATCH_SECONDS", "30
 IDLE_WATCH_MAX_SECONDS = float(os.environ.get("AGENT_BRIDGE_IDLE_WATCH_MAX_SECONDS", "60"))
 # Longest wait between retries of a failing attach (each attach costs two Queries).
 ATTACH_RETRY_MAX_SECONDS = float(os.environ.get("AGENT_BRIDGE_ATTACH_RETRY_MAX_SECONDS", "30"))
+# Initial wait before re-attaching when a send is still pending and an attach returned no
+# frames (e.g. a Signal not yet admitted when attach queried). Backs off up to
+# ATTACH_RETRY_MAX_SECONDS so a live send does not stall for IDLE_WATCH_SECONDS.
+PENDING_RETRY_SECONDS = float(os.environ.get("AGENT_BRIDGE_PENDING_RETRY_SECONDS", "0.25"))
 # Longest a root turn end may hold attaches open while its telemetry is confirmed.
 CONFIRM_TIMEOUT_SECONDS = float(os.environ.get("AGENT_BRIDGE_CONFIRM_TIMEOUT_SECONDS", "30"))
 LEASE_TTL_MS = int(os.environ.get("AGENT_BRIDGE_LEASE_TTL_MS", "15000"))
@@ -445,6 +449,8 @@ class _Forwarder:
         self.tel.root_agent_id = self.tel.root_agent_id or meta.root_agent_id
         failing_for = 0.0
         backoff = 1.0
+        pending_for = 0.0
+        pending_backoff = PENDING_RETRY_SECONDS
         while True:
             wake.clear()
             try:
@@ -466,11 +472,22 @@ class _Forwarder:
                 backoff = min(backoff * 2, ATTACH_RETRY_MAX_SECONDS)
                 continue
             await self._settle()
-            if not forwarded and (await self.store.meta(self.session)).pending:
-                # Attach on a closed, idle workflow returns nothing without raising.
-                if await self.b._session_closed(self.session):
-                    await self.store.clear_pending(self.session)
-                    return
+            if forwarded:
+                pending_for, pending_backoff = 0.0, PENDING_RETRY_SECONDS
+            if (await self.store.meta(self.session)).pending:
+                if not forwarded:
+                    # Attach on a closed, idle workflow returns nothing without raising.
+                    if await self.b._session_closed(self.session):
+                        await self.store.clear_pending(self.session)
+                        return
+                    if not wake.is_set():
+                        if pending_for >= IDLE_STOP_SECONDS:
+                            return
+                        with contextlib.suppress(asyncio.TimeoutError):
+                            await asyncio.wait_for(wake.wait(), timeout=pending_backoff)
+                        pending_for += pending_backoff
+                        pending_backoff = min(pending_backoff * 2, ATTACH_RETRY_MAX_SECONDS)
+                continue
             if wake.is_set():
                 continue  # a send arrived while we were attached
             if not self.b.has_reader(self.session):

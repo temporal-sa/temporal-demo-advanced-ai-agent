@@ -83,7 +83,9 @@ export function buildItems(message: Pick<Message, "id" | "parts">, options: Buil
     if (seg.call) {
       const thought = seg.parts.map((p) => (p.type === "thought_summary" ? p.text : "")).join("");
       const tokens = seg.call.usage?.thought_tokens ?? null;
-      if (thought || (tokens !== null && tokens > 0)) {
+      const hasOutput = seg.parts.some((p) => p.type === "reply_delta" || p.type === "tool" || p.type === "subagent");
+      const thinkingNow = options.live && seg.call.status === "running" && !hasOutput;
+      if (thinkingNow || thought || (tokens !== null && tokens > 0)) {
         items.push({
           kind: "thinking",
           key: `${key}:thinking`,
@@ -91,7 +93,7 @@ export function buildItems(message: Pick<Message, "id" | "parts">, options: Buil
           model: seg.call.model,
           text: thought,
           thoughtTokens: tokens,
-          running: seg.call.status === "running",
+          running: thinkingNow,
         });
       }
     }

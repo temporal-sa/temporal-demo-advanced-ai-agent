@@ -1026,3 +1026,43 @@ class StoreAdditionsTests(_RedisCase):
     def test_confirming_field_name(self) -> None:
         self.assertIn("confirming", SessionMeta.__dataclass_fields__)
         self.assertIs(SessionMeta().confirming, False)
+
+
+class PendingRetryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_pending_message_retries_promptly_without_waiting_idle_watch(self) -> None:
+        """If an attach returns nothing while a front-door message is still pending (e.g.
+        signal not yet admitted when attach queried), the forwarder retries on
+        PENDING_RETRY_SECONDS rather than sleeping IDLE_WATCH_SECONDS or exiting."""
+        meta = SessionMeta(pending={"m1"})
+        store = mock.MagicMock()
+        store.meta = mock.AsyncMock(side_effect=lambda _s: meta)
+        store.clear_pending = mock.AsyncMock()
+        bridge = mock.MagicMock()
+        bridge._store = store
+        bridge._temporal = FakeTemporal()
+        bridge._session_closed = mock.AsyncMock(return_value=False)
+        bridge.has_reader = mock.MagicMock(return_value=False)
+
+        fwd = _Forwarder(bridge, "s")
+        calls = 0
+
+        async def fake_forward_once() -> int:
+            nonlocal calls
+            calls += 1
+            if calls >= 2:
+                meta.pending.clear()
+                return 1
+            return 0
+
+        fwd._forward_once = fake_forward_once  # type: ignore[method-assign]
+        fwd._settle = mock.AsyncMock()  # type: ignore[method-assign]
+        fwd._watch_idle = mock.AsyncMock(return_value=False)  # type: ignore[method-assign]
+
+        with (
+            mock.patch.object(agent_bridge, "PENDING_RETRY_SECONDS", 0.01),
+            mock.patch.object(agent_bridge, "IDLE_WATCH_SECONDS", 30.0),
+        ):
+            await asyncio.wait_for(fwd.run(asyncio.Event()), timeout=1.0)
+
+        self.assertEqual(calls, 2)
+        fwd._watch_idle.assert_not_called()

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Transcript, notSentText } from "./Transcript";
 import { TranscriptContext, type TranscriptContextValue } from "./context";
-import { call, message, text, tool } from "./fixtures";
+import { call, message, text, thought, tool } from "./fixtures";
 import type { CodingSession, Message } from "../session";
 import { summarize, emptyAcc } from "../session/telemetry";
 
@@ -42,6 +42,26 @@ describe("Transcript", () => {
     expect(html).toContain("Thought for 4s");
     expect(html).toContain("50 reasoning tokens");
     expect(html).toContain("Reasoning summary not provided by OpenAI");
+  });
+
+  it("shows Thinking… and auto-expands live thoughts while streaming, then collapses once done", () => {
+    const waiting = render([message([call("running")], { status: "running" })], {
+      modelCallTiming: () => ({ startedAt: 0, firstThoughtAt: null, firstOutputAt: null, endedAt: null }),
+    });
+    expect(waiting).toContain("<b>Thinking…</b>");
+    expect(waiting).not.toContain('class="thought-text"');
+
+    const streaming = render([message([call("running"), thought("Checking the test suite")], { status: "running" })], {
+      modelCallTiming: () => ({ startedAt: 0, firstThoughtAt: 500, firstOutputAt: null, endedAt: null }),
+    });
+    expect(streaming).toContain("<b>Thinking…</b>");
+    expect(streaming).toContain('aria-expanded="true"');
+    expect(streaming).toContain('<div class="thought-text">Checking the test suite<span class="caret" aria-hidden="true"></span></div>');
+
+    const answered = render([message([call("running"), thought("Checking the test suite"), text("All green.")], { status: "running" })]);
+    expect(answered).toContain("<b>Thought for 4s</b>");
+    expect(answered).toContain('aria-expanded="false"');
+    expect(answered).not.toContain('class="thought-text"');
   });
 
   it("draws edit diffs with add and del rows and never the error color", () => {
